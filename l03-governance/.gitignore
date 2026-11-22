@@ -1,0 +1,3 @@
+# Holds this machine's port choices: never committed.
+.env
+__pycache__/
