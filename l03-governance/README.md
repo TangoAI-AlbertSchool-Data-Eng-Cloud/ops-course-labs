@@ -135,6 +135,14 @@ a refusal's reasons cite them:
 docker compose run --rm --no-deps scorer python -m lab.card
 ```
 
+That is the production model, `gbm`. The platform has a second model: the
+scorecard, which takes every decision at degradation level 3. It decides
+about people too, so it gets the same figures:
+
+```bash
+docker compose run --rm --no-deps scorer python -m lab.card --model scorecard
+```
+
 ## Break it
 
 Every incident is a switch. In a terminal, in this folder:

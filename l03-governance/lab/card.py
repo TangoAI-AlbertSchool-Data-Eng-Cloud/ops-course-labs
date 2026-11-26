@@ -1,10 +1,14 @@
 """The figures a model card needs, computed from the data and the models.
 
     docker compose run --rm --no-deps scorer python -m lab.card
+    docker compose run --rm --no-deps scorer python -m lab.card --model scorecard
 
 Mitchell et al. (2019) ask a model card for "Quantitative Analyses":
 results for the whole population ("unitary") and for the groups the model
-may treat differently. This prints them for the production model, `gbm`:
+may treat differently. This prints them for one model: the production
+model, `gbm`, by default, or `scorecard`, the model that takes every
+decision at degradation level 3 (lab/faults.py). Both decide about people,
+so both need a card.
 
 1. Performance measured fairly: each application scored by a model that
    never saw it (5-fold cross-validation, the same settings as lab/train.py).
@@ -17,6 +21,7 @@ Read every figure with the data sheet: 1,000 applications from 1973-1975,
 bad risks "heavily oversampled", groups of a few dozen people.
 """
 
+import argparse
 import json
 from pathlib import Path
 
@@ -46,7 +51,12 @@ GROUPS = [
 ]
 
 
-def main() -> None:
+# Each model's position in lab.train.make_models(), and what to call it here.
+MODELS = {"gbm": (0, "production model"), "scorecard": (1, "level-3 scorecard")}
+
+
+def main(name: str = "gbm") -> None:
+    index, label = MODELS[name]
     # The whole dataset: the lab's applicants are drawn from these 1,000 rows.
     rows = load_rows()
     X = np.array([[r[f] for f in FEATURES] for r in rows])
@@ -56,22 +66,23 @@ def main() -> None:
     oof = np.zeros(len(rows))
     folds = StratifiedKFold(n_splits=5, shuffle=True, random_state=7)
     for train, test in folds.split(X, y):
-        model = clone(make_models()[0]).fit(X[train], y[train])
+        model = clone(make_models()[index]).fit(X[train], y[train])
         oof[test] = model.predict_proba(X[test])[:, 1]
 
-    # 2. The production model's own decisions and reasons, row by row.
-    gbm = joblib.load(MODELS_DIR / "gbm.joblib")
-    decided = [assess(gbm, list(map(float, x))) for x in X]
+    # 2. The model's own decisions and reasons, row by row: the trained file
+    # the scorer loads, judged by the same assess() the letters come from.
+    model = joblib.load(MODELS_DIR / f"{name}.joblib")
+    decided = [assess(model, list(map(float, x))) for x in X]
     decisions = np.array([d[1] for d in decided])
     # Does a decision's list of reasons quote one of the three sensitive questions?
     cites = np.array([any(r.split(":")[0] in ("Age (years)", "Personal status and sex", "Foreign worker")
                           for r in d[2]) for d in decided])
 
     # The holdout AUC that lab/train.py recorded, beside the fairer cross-validated one.
-    card = json.loads((MODELS_DIR / "models.json").read_text())["gbm"]
+    card = json.loads((MODELS_DIR / "models.json").read_text())[name]
     print(f"model {card['version']}: holdout AUC {card['holdout_auc']} on {card['test_rows']} rows;"
           f" 5-fold AUC {roc_auc_score(y, oof):.3f} on all {len(rows)}")
-    print(f"production model on all rows: approve {np.mean(decisions == 'approve'):.1%},"
+    print(f"{label} on all rows: approve {np.mean(decisions == 'approve'):.1%},"
           f" refer {np.mean(decisions == 'refer'):.1%}, decline {np.mean(decisions == 'decline'):.1%}")
     # Every decision that came with reasons: declines and referrals.
     refused = decisions != "approve"
@@ -100,4 +111,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="The figures a model card needs.")
+    parser.add_argument("--model", choices=sorted(MODELS), default="gbm",
+                        help="which model to measure (default: gbm, the production model)")
+    main(parser.parse_args().model)
